@@ -16,22 +16,26 @@ namespace Alka::Detail {
 
 namespace {
 
-auto errorsMutex() -> std::shared_mutex& {
-    static auto& mutex = *new std::shared_mutex;
-    return mutex;
-}
-std::atomic gAnyErrors{false};
-
 struct Registered {
     ErrorTypeInfo mInfo;
     std::size_t mDepth = 0;
     std::size_t mOrder = 0;
 };
 
-auto registry() -> std::vector<Registered>& {
-    static auto& entries = *new std::vector<Registered>;
-    return entries;
+struct ErrorRegistryState {
+    std::shared_mutex mMutex;
+    std::vector<Registered> mEntries;
+};
+
+auto errorRegistryState() -> ErrorRegistryState& {
+    static ErrorRegistryState state;
+    return state;
 }
+
+auto errorsMutex() -> std::shared_mutex& { return errorRegistryState().mMutex; }
+std::atomic gAnyErrors{false};
+
+auto registry() -> std::vector<Registered>& { return errorRegistryState().mEntries; }
 
 void reorder(std::vector<Registered>& entries) {
     const auto depthOf = [&](const Registered& entry) {

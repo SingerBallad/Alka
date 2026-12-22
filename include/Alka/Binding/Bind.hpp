@@ -3,6 +3,7 @@
 #include <Alka/Binding/Members.hpp>
 #include <Alka/Binding/Naming.hpp>
 #include <Alka/Config.hpp>
+#include <Alka/Core/Aggregate.hpp>
 #include <Alka/Core/NameOf.hpp>
 
 #include <algorithm>
@@ -53,6 +54,17 @@ template <class T, FixedString Name = FixedString<0>{}> struct Record {
     using AlkaBoundType = T;
     static constexpr std::string_view alkaClassName = Name.view();
     static constexpr auto alkaIsRecord = true;
+    static constexpr bool alkaReadonlyRecord = false;
+};
+
+template <class T, FixedString Name = FixedString<0>{}> struct ReadonlyRecord : Record<T, Name> {
+    static constexpr bool alkaReadonlyRecord = true;
+};
+
+template <class T, FixedString Name = FixedString<0>{}> struct TypeAlias {
+    using AlkaBoundType = T;
+    static constexpr std::string_view alkaClassName = Name.view();
+    static constexpr auto alkaIsAlias = true;
 };
 
 template <FixedString Path> struct Module {
@@ -80,7 +92,10 @@ template <class T>
 concept BoundRecord = Detail::HasBindSpec<T> && requires { Bind<T>::alkaIsRecord; };
 
 template <class T>
-concept BoundClass = Bound<T> && !BoundModule<T> && !BoundRecord<T>;
+concept BoundAlias = Detail::HasBindSpec<T> && requires { Bind<T>::alkaIsAlias; };
+
+template <class T>
+concept BoundClass = Bound<T> && !BoundModule<T> && !BoundRecord<T> && !BoundAlias<T>;
 
 namespace Detail {
 
@@ -178,11 +193,33 @@ inline constexpr auto reflectedName = [] {
     return FixedString<name.size()>::from(name.view());
 }();
 
-template <Bound T> [[nodiscard]] consteval const auto& declaredMembers() {
+template <AggregateRecord T> [[nodiscard]] consteval auto autoAggregateMembers() {
+    constexpr bool isReadonly = []() consteval {
+        if constexpr (requires { Bind<T>::alkaReadonlyRecord; }) {
+            return static_cast<bool>(Bind<T>::alkaReadonlyRecord);
+        } else {
+            return false;
+        }
+    }();
+    return []<std::size_t... Is>(std::index_sequence<Is...>) {
+        if constexpr (isReadonly) {
+            return std::tuple{reflected<NameKind::Property>(
+                AggregatePropDesc<T, Is, aggregateFieldFixedName<T, Is>, std::tuple<ReadonlyTag>>{
+                    {std::tuple{readonly}}})...};
+        } else {
+            return std::tuple{reflected<NameKind::Property>(
+                AggregatePropDesc<T, Is, aggregateFieldFixedName<T, Is>>{{std::tuple<>{}}})...};
+        }
+    }(std::make_index_sequence<aggregateArity<T>>{});
+}
+
+template <Bound T> [[nodiscard]] consteval auto declaredMembers() {
     if constexpr (HasBindSpec<T> && requires { Bind<T>::members; }) {
         return Bind<T>::members;
     } else if constexpr (HasInClassMembers<T>) {
         return T::alkaMembers;
+    } else if constexpr (BoundRecord<T> && AggregateRecord<T>) {
+        return autoAggregateMembers<T>();
     } else {
         static_assert(AlwaysFalse<T>, "Alka: a Bind<T> specialization must define "
                                       "`static constexpr auto members = Alka::members(...)`");

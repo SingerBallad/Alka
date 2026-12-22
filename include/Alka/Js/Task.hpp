@@ -154,7 +154,7 @@ public:
             mOutcome = mAwaited;
             return true;
         }
-        const auto promise = local.As<v8::Promise>();
+        const auto promise = local.template As<v8::Promise>();
         switch (promise->State()) {
         case v8::Promise::kPending:
             return false;

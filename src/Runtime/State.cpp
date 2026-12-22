@@ -26,10 +26,17 @@ namespace Detail {
 
 namespace {
 
-auto isolatesMutex() -> std::shared_mutex& {
-    static auto& mutex = *new std::shared_mutex;
-    return mutex;
+struct IsolateRegistryState {
+    std::shared_mutex mMutex;
+    std::unordered_map<v8::Isolate*, std::unique_ptr<PerIsolateData>> mMap;
+};
+
+auto isolateRegistryState() -> IsolateRegistryState& {
+    static IsolateRegistryState state;
+    return state;
 }
+
+auto isolatesMutex() -> std::shared_mutex& { return isolateRegistryState().mMutex; }
 std::atomic<std::uint64_t> gRegistryGeneration{0};
 
 const char kInstanceTag = 0;
@@ -42,8 +49,7 @@ struct ContextCache {
 thread_local ContextCache tContextCache;
 
 auto isolateRegistry() -> std::unordered_map<v8::Isolate*, std::unique_ptr<PerIsolateData>>& {
-    static auto& registry = *new std::unordered_map<v8::Isolate*, std::unique_ptr<PerIsolateData>>;
-    return registry;
+    return isolateRegistryState().mMap;
 }
 
 struct IsolateCache {
@@ -152,14 +158,19 @@ void contextGoneCallback(const v8::WeakCallbackInfo<PerContextData>& info) {
     info.SetSecondPassCallback(&contextGoneSecondPass);
 }
 
-auto typeIndexMutex() -> std::shared_mutex& {
-    static auto& mutex = *new std::shared_mutex; // (never destroyed)
-    return mutex;
+struct TypeIndexRegistryState {
+    std::shared_mutex mMutex;
+    std::unordered_map<std::type_index, KnownType> mMap;
+};
+
+auto typeIndexRegistryState() -> TypeIndexRegistryState& {
+    static TypeIndexRegistryState state;
+    return state;
 }
+
+auto typeIndexMutex() -> std::shared_mutex& { return typeIndexRegistryState().mMutex; }
 auto typeIndexRegistry() -> std::unordered_map<std::type_index, KnownType>& {
-    static auto& registry =
-        *new std::unordered_map<std::type_index, KnownType>; // (never destroyed)
-    return registry;
+    return typeIndexRegistryState().mMap;
 }
 
 bool nodeOnChain(const TypeNode* from, const TypeNode* target) {
@@ -532,9 +543,9 @@ auto pinnedOwner(Holder& holder) -> std::shared_ptr<void> {
 }
 
 void releasePendingObjects() {
-    while (tPendingReleases != nullptr && !tPendingReleases->empty()) {
-        auto batch = std::move(*tPendingReleases);
-        tPendingReleases->clear();
+    while (!tPendingReleases.empty()) {
+        auto batch = std::move(tPendingReleases);
+        tPendingReleases.clear();
         batch.clear();
     }
 }
@@ -547,10 +558,7 @@ void releaseWhenUnused(std::shared_ptr<void> owner) {
         owner.reset();
         return;
     }
-    if (tPendingReleases == nullptr) {
-        tPendingReleases = new std::vector<std::shared_ptr<void>>();
-    }
-    tPendingReleases->push_back(std::move(owner));
+    tPendingReleases.push_back(std::move(owner));
 }
 
 namespace {

@@ -258,6 +258,18 @@ struct PropDesc : Detail::DescBase<Name, SpecTuple> {
                   "Alka: prop<> accessors must be member/function pointers or captureless lambdas");
 };
 
+template <class T, std::size_t Index, FixedString Name, class SpecTuple = std::tuple<>>
+struct AggregatePropDesc : Detail::DescBase<Name, SpecTuple> {
+    template <FixedString N> using WithName = AggregatePropDesc<T, Index, N, SpecTuple>;
+    static constexpr auto kind = MemberKind::Property;
+    static constexpr bool isField = true;
+    static constexpr bool isAggregateField = true;
+    static constexpr std::size_t fieldIndex = Index;
+    using OwnerType = T;
+    static constexpr bool hasSetter = true;
+    static constexpr bool writable = !Detail::DescBase<Name, SpecTuple>::readonlySpec();
+};
+
 template <FixedString Name, class SpecTuple, auto... Fs>
 struct FnDesc : Detail::DescBase<Name, SpecTuple> {
     template <FixedString N> using WithName = FnDesc<N, SpecTuple, Fs...>;

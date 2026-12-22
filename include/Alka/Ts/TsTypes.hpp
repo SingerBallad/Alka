@@ -45,7 +45,7 @@
 
 namespace Alka {
 
-enum class TsStyle { GlobalNamespace, EsModule };
+enum class TsStyle { GlobalNamespace, EsModule, BareModule };
 
 struct TsType {
     std::string mText;
@@ -201,7 +201,7 @@ template <> struct TsTypeName<std::nullptr_t> {
 };
 
 template <class T>
-    requires BoundClass<T> || BoundRecord<T>
+    requires BoundClass<T> || BoundRecord<T> || BoundAlias<T>
 struct TsTypeName<T> {
     static auto get(const TsNameRegistry& reg) -> TsType {
         return {.mText = reg.refer(typeid(T), boundNameOf<T>())};

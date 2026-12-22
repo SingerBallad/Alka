@@ -131,7 +131,7 @@ private:
         const v8::HandleScope scope(isolate);
         const auto context = state->mContext.Get(isolate);
         const v8::Context::Scope contextScope(context);
-        const auto self = state->mValue.Get(isolate).As<v8::Object>();
+        const auto self = state->mValue.Get(isolate).template As<v8::Object>();
 
         v8::TryCatch tryCatch(isolate);
         v8::Local<v8::Value> method;
@@ -141,7 +141,7 @@ private:
         if (!method->IsFunction()) {
             return std::forward<Fallback>(base)();
         }
-        if (method.As<v8::Object>()
+        if (method.template As<v8::Object>()
                 ->HasPrivate(context, Detail::cachedPrivate<"Alka::nativeMethod">(isolate))
                 .FromMaybe(false)) {
             return std::forward<Fallback>(base)();
@@ -151,7 +151,7 @@ private:
         std::array<v8::Local<v8::Value>, sizeof...(A)> argv{
             Detail::overrideArgToJs(cx, std::forward<A>(args))...};
         v8::Local<v8::Value> result;
-        if (!method.As<v8::Function>()
+        if (!method.template As<v8::Function>()
                  ->Call(context, self, static_cast<int>(argv.size()), argv.data())
                  .ToLocal(&result)) {
             throw JsException(Detail::caughtError(isolate, context, tryCatch));

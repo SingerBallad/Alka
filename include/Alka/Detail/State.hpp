@@ -473,7 +473,7 @@ struct PerIsolateData {
 [[nodiscard]] auto isolateLink(v8::Isolate* isolate) -> const std::shared_ptr<IsolateLink>&;
 
 inline thread_local int tNativeDepth = 0;
-inline thread_local std::vector<std::shared_ptr<void>>* tPendingReleases = nullptr;
+inline thread_local std::vector<std::shared_ptr<void>> tPendingReleases;
 
 void releasePendingObjects();
 
@@ -482,7 +482,7 @@ struct NativeCallScope {
     NativeCallScope(const NativeCallScope&) = delete;
     NativeCallScope& operator=(const NativeCallScope&) = delete;
     ~NativeCallScope() {
-        if (--tNativeDepth == 0 && tPendingReleases != nullptr && !tPendingReleases->empty()) {
+        if (--tNativeDepth == 0 && !tPendingReleases.empty()) {
             releasePendingObjects();
         }
     }

@@ -140,36 +140,44 @@ public:
         }
         mRegistry.mCurrentModule = path;
 
+        const bool bare = mOptions.mStyle == TsStyle::BareModule;
+        const int baseIndent = bare ? 0 : 1;
+
         mOut += '\n';
         emitJsDoc(0, std::string(boundDocOf<Mod>()), {}, {}, {});
-        if (mOptions.mStyle == TsStyle::GlobalNamespace) {
-            line(0, "declare namespace " + path + " {");
-        } else {
-            line(0, "declare module \"" + path + "\" {");
+        if (!bare) {
+            if (mOptions.mStyle == TsStyle::GlobalNamespace) {
+                line(0, "declare namespace " + path + " {");
+            } else {
+                line(0, "declare module \"" + path + "\" {");
+            }
         }
         forEachMember<Mod>([&]<typename T0>(const T0& desc) {
             using Desc = std::remove_cvref_t<T0>;
             if constexpr (Desc::kind == MemberKind::ClassRef) {
                 if constexpr (BoundRecord<typename Desc::Type>) {
-                    emitRecord<typename Desc::Type>();
+                    emitRecord<typename Desc::Type>(baseIndent);
+                } else if constexpr (BoundAlias<typename Desc::Type>) {
+                    emitAlias<typename Desc::Type>(baseIndent);
                 } else {
-                    emitClass<typename Desc::Type>();
+                    emitClass<typename Desc::Type>(baseIndent);
                 }
             } else if constexpr (Desc::kind == MemberKind::EnumType) {
-                emitEnum<Mod, typename Desc::Type, Desc>(desc);
+                emitEnum<Mod, typename Desc::Type, Desc>(desc, baseIndent);
             } else if constexpr (Desc::kind == MemberKind::ErrorType) {
-                emitDescJsDoc(desc, 1);
+                emitDescJsDoc(desc, baseIndent);
                 using Base = Desc::BaseType;
                 std::string base = "Error";
                 if constexpr (!std::is_void_v<Base>) {
                     base = mRegistry.refer(typeid(Base), "Error");
                 }
-                line(1, exportPrefix() + "class " + std::string(Desc::name) + " extends " + base +
-                            " {}");
+                line(baseIndent, exportPrefix() + "class " + std::string(Desc::name) +
+                                     " extends " + base + " {}");
             } else if constexpr (Desc::kind == MemberKind::Function) {
-                emitCallableLines<void, Desc>(desc, 1, exportPrefix() + "function ", "");
+                emitCallableLines<void, Desc>(desc, baseIndent,
+                                              exportPrefix() + "function ", "");
             } else if constexpr (Desc::kind == MemberKind::Var) {
-                emitVar<Desc>(desc, 1, exportPrefix() + "const ");
+                emitVar<Desc>(desc, baseIndent, exportPrefix() + "const ");
             } else if constexpr (Desc::kind == MemberKind::Submodule) {
                 // submodules emit as their own top-level block
             } else {
@@ -177,7 +185,9 @@ public:
                               "Alka: this member kind is not valid inside a module binding");
             }
         });
-        line(0, "}");
+        if (!bare) {
+            line(0, "}");
+        }
 
         forEachMember<Mod>([&]<typename T0>(const T0&) {
             using Desc = std::remove_cvref_t<T0>;
@@ -189,7 +199,16 @@ public:
 
 private:
     [[nodiscard]] auto exportPrefix() const -> std::string {
+        if (mOptions.mStyle == TsStyle::BareModule) {
+            return "export declare ";
+        }
         return mOptions.mStyle == TsStyle::EsModule ? "export " : "";
+    }
+
+    [[nodiscard]] auto exportTypePrefix() const -> std::string {
+        return mOptions.mStyle == TsStyle::EsModule || mOptions.mStyle == TsStyle::BareModule
+                   ? "export "
+                   : "";
     }
 
     void line(const int indent, const std::string_view text) {
@@ -355,64 +374,66 @@ private:
         line(indent, prefix + std::string(Desc::name) + ": " + type + ";");
     }
 
-    template <BoundClass T> void emitClass() {
+    template <BoundClass T> void emitClass(const int baseIndent = 1) {
+        const int memberIndent = baseIndent + 1;
         static_assert(validateClassBinding<T>());
-        emitJsDoc(1, std::string(boundDocOf<T>()), {}, {}, {});
+        emitJsDoc(baseIndent, std::string(boundDocOf<T>()), {}, {}, {});
         std::string header = exportPrefix() + "class " + std::string(boundNameOf<T>());
         using Base = ExtendsOf<T>;
         if constexpr (!std::is_void_v<Base>) {
             header += " extends " + mRegistry.refer(typeid(Base), boundNameOf<Base>());
         }
         header += " {";
-        line(1, header);
+        line(baseIndent, header);
 
         forEachMember<T>([&]<typename T0>(const T0& desc) {
             using Desc = std::remove_cvref_t<T0>;
             if constexpr (Desc::kind == MemberKind::Ctor) {
-                emitDescJsDoc(desc, 2);
-                line(2, "constructor" + signatureOf<typename Desc::ArgsTuple>(desc) + ";");
+                emitDescJsDoc(desc, memberIndent);
+                line(memberIndent, "constructor" + signatureOf<typename Desc::ArgsTuple>(desc) + ";");
             } else if constexpr (Desc::kind == MemberKind::Method) {
-                emitCallableLines<T, Desc>(desc, 2, "", "");
+                emitCallableLines<T, Desc>(desc, memberIndent, "", "");
             } else if constexpr (Desc::kind == MemberKind::StaticMethod) {
-                emitCallableLines<void, Desc>(desc, 2, "static ", "");
+                emitCallableLines<void, Desc>(desc, memberIndent, "static ", "");
             } else if constexpr (Desc::kind == MemberKind::Property) {
-                emitProperty<T, Desc>(desc);
+                emitProperty<T, Desc>(desc, memberIndent);
             } else if constexpr (Desc::kind == MemberKind::Var) {
-                emitVar<Desc>(desc, 2, "static readonly ");
+                emitVar<Desc>(desc, memberIndent, "static readonly ");
             } else if constexpr (Desc::kind == MemberKind::Indexer) {
-                emitIndexer<T, Desc>(desc);
+                emitIndexer<T, Desc>(desc, memberIndent);
             } else if constexpr (Desc::kind == MemberKind::Disposer) {
-                emitDescJsDoc(desc, 2);
-                line(2, std::string(Desc::name) + "(): void;");
+                emitDescJsDoc(desc, memberIndent);
+                line(memberIndent, std::string(Desc::name) + "(): void;");
                 if (mOptions.mDisposableSymbol) {
-                    line(2, "[Symbol.dispose](): void;");
+                    line(memberIndent, "[Symbol.dispose](): void;");
                 }
             } else if constexpr (Desc::kind == MemberKind::StaticProperty) {
-                emitStaticProperty(desc);
+                emitStaticProperty(desc, memberIndent);
             } else if constexpr (Desc::kind == MemberKind::NamedProperties) {
-                emitDescJsDoc(desc, 2);
+                emitDescJsDoc(desc, memberIndent);
                 // (an index signature must fit every member, methods included)
                 mRegistry.mPosition = TsNameRegistry::Position::Return;
-                line(2, "/** dynamic properties: " +
-                            tsNameOf<typename NamedAccess<T, Desc>::Value>(mRegistry).mText +
-                            " */");
-                line(2, "[name: string]: unknown;");
+                line(memberIndent, "/** dynamic properties: " +
+                                       tsNameOf<typename NamedAccess<T, Desc>::Value>(mRegistry).mText +
+                                       " */");
+                line(memberIndent, "[name: string]: unknown;");
             }
         });
-        line(1, "}");
+        line(baseIndent, "}");
         constexpr auto callAt = firstMemberOf<T>(MemberKind::CallAsFunction);
         if constexpr (callAt < memberCount<T>) {
             using Desc = DescAt<T, callAt>;
             using FT = std::remove_cvref_t<decltype(std::get<0>(Desc::callables))>;
-            line(1, exportPrefix() + "interface " + std::string(boundNameOf<T>()) + " {");
-            line(2, signatureOf<CallArgsOfType<FT, T>>(descAt<T, callAt>()) + ": " +
-                        returnTypeOf<typename FnTraitsOfType<FT>::Ret>(descAt<T, callAt>()) + ";");
-            line(1, "}");
+            line(baseIndent, exportTypePrefix() + "interface " + std::string(boundNameOf<T>()) + " {");
+            line(memberIndent,
+                 signatureOf<CallArgsOfType<FT, T>>(descAt<T, callAt>()) + ": " +
+                     returnTypeOf<typename FnTraitsOfType<FT>::Ret>(descAt<T, callAt>()) + ";");
+            line(baseIndent, "}");
         }
     }
 
-    template <class Desc> void emitStaticProperty(const Desc& desc) {
-        emitDescJsDoc(desc, 2);
+    template <class Desc> void emitStaticProperty(const Desc& desc, const int indent = 2) {
+        emitDescJsDoc(desc, indent);
         using A0 = typename Desc::GetType;
         mRegistry.mPosition = TsNameRegistry::Position::Return;
         mRegistry.mInt64Mode = int64ModeOf<Desc>();
@@ -424,20 +445,20 @@ private:
         } else {
             type = tsNameOf<std::remove_cvref_t<typename FnTraitsOfType<A0>::Ret>>(mRegistry).mText;
         }
-        line(2, std::string(nameableInTs(Desc::name) ? "" : "// ") + "static " +
-                    (Desc::writable ? "" : "readonly ") + memberName(Desc::name) + ": " + type +
-                    ";");
+        line(indent, std::string(nameableInTs(Desc::name) ? "" : "// ") + "static " +
+                         (Desc::writable ? "" : "readonly ") + memberName(Desc::name) + ": " + type +
+                         ";");
     }
 
-    template <class T, class Desc> void emitIndexer(const Desc& desc) {
-        emitDescJsDoc(desc, 2);
+    template <class T, class Desc> void emitIndexer(const Desc& desc, const int indent = 2) {
+        emitDescJsDoc(desc, indent);
         mRegistry.mPosition = TsNameRegistry::Position::Return;
         mRegistry.mInt64Mode = int64ModeOf<Desc>();
         using Access = IndexAccess<T, Desc>;
         const auto element =
             tsNameOf<std::remove_cvref_t<typename Access::Element>>(mRegistry).mText;
-        line(2, std::string(Access::kWritable ? "" : "readonly ") + "[index: number]: " + element +
-                    ";");
+        line(indent, std::string(Access::kWritable ? "" : "readonly ") + "[index: number]: " +
+                         element + ";");
     }
 
     [[nodiscard]] static auto memberName(const std::string_view name) -> std::string {
@@ -452,36 +473,55 @@ private:
         return !name.starts_with("@@") || isWellKnownSymbolName(name.substr(2));
     }
 
-    template <class T, class Desc> void emitProperty(const Desc& desc) {
-        emitDescJsDoc(desc, 2);
+    template <class T, class Desc> consteval static auto recordPropType() {
+        if constexpr (requires { Desc::isAggregateField; }) {
+            return std::type_identity<std::remove_cvref_t<AggregateFieldType<T, Desc::fieldIndex>>>{};
+        } else {
+            using A0 = std::tuple_element_t<0, std::remove_cvref_t<decltype(Desc::accessors)>>;
+            return std::type_identity<std::remove_cvref_t<FieldTypeOfType<A0>>>{};
+        }
+    }
+
+    template <class T, class Desc> void emitProperty(const Desc& desc, const int indent = 2) {
+        emitDescJsDoc(desc, indent);
         std::string type;
         const bool readonlyProp = !Desc::writable;
         if (const std::string_view override = desc.tsTypeOverride(); !override.empty()) {
             type = std::string(override);
         } else {
-            using A0 = std::tuple_element_t<0, std::remove_cvref_t<decltype(Desc::accessors)>>;
             mRegistry.mPosition = TsNameRegistry::Position::Return;
             mRegistry.mInt64Mode = int64ModeOf<Desc>();
             if constexpr (Desc::isField) {
-                const TsType t = tsNameOf<std::remove_cvref_t<FieldTypeOfType<A0>>>(mRegistry);
+                using FT = typename decltype(recordPropType<T, Desc>())::type;
+                const TsType t = tsNameOf<FT>(mRegistry);
                 type = t.mOptionalLike ? t.mText + " | undefined" : t.mText;
             } else {
+                using A0 = std::tuple_element_t<0, std::remove_cvref_t<decltype(Desc::accessors)>>;
                 using Ret = FnTraitsOfType<A0>::Ret;
                 const TsType t = tsNameOf<std::remove_cvref_t<Ret>>(mRegistry);
                 type = t.mOptionalLike ? t.mText + " | undefined" : t.mText;
             }
         }
-        line(2, std::string(nameableInTs(Desc::name) ? "" : "// ") +
-                    (readonlyProp ? "readonly " : "") + memberName(Desc::name) + ": " + type + ";");
+        line(indent, std::string(nameableInTs(Desc::name) ? "" : "// ") +
+                         (readonlyProp ? "readonly " : "") + memberName(Desc::name) + ": " + type +
+                         ";");
     }
 
-    template <BoundRecord T> void emitRecord() {
-        emitJsDoc(1, std::string(boundDocOf<T>()), {}, {}, {});
-        line(1, exportPrefix() + "interface " + std::string(boundNameOf<T>()) + " {");
+    template <BoundAlias T> void emitAlias(const int baseIndent = 1) {
+        static_assert(requires { Bind<T>::definition; },
+                      "Alka: TypeAlias binding must define `static constexpr std::string_view definition`");
+        emitJsDoc(baseIndent, std::string(boundDocOf<T>()), {}, {}, {});
+        line(baseIndent, exportTypePrefix() + "type " + std::string(boundNameOf<T>()) + " = " +
+                             std::string(Bind<T>::definition) + ";");
+    }
+
+    template <BoundRecord T> void emitRecord(const int baseIndent = 1) {
+        const int memberIndent = baseIndent + 1;
+        emitJsDoc(baseIndent, std::string(boundDocOf<T>()), {}, {}, {});
+        line(baseIndent, exportTypePrefix() + "interface " + std::string(boundNameOf<T>()) + " {");
         forEachMember<T>([&]<typename D>(const D& desc) {
-            emitDescJsDoc(desc, 2);
-            using A0 = std::tuple_element_t<0, std::remove_cvref_t<decltype(D::accessors)>>;
-            using F = std::remove_cvref_t<FieldTypeOfType<A0>>;
+            emitDescJsDoc(desc, memberIndent);
+            using F = typename decltype(recordPropType<T, D>())::type;
             mRegistry.mPosition = TsNameRegistry::Position::Return;
             mRegistry.mInt64Mode = int64ModeOf<D>();
             std::string type;
@@ -491,21 +531,23 @@ private:
                 type = tsNameOf<F>(mRegistry).mText;
             }
             const bool optional = tsNameOf<F>(mRegistry).mOptionalLike;
-            line(2, (desc.readonlyFlag() ? "readonly " : "") + std::string(D::name) +
-                        (optional ? "?: " : ": ") + type + ";");
+            line(memberIndent, (desc.readonlyFlag() ? "readonly " : "") + std::string(D::name) +
+                                   (optional ? "?: " : ": ") + type + ";");
         });
-        line(1, "}");
+        line(baseIndent, "}");
     }
 
-    template <class Mod, Enum E, class Desc> void emitEnum(const Desc& desc) {
-        emitDescJsDoc(desc, 1);
-        line(1, exportPrefix() + "enum " + std::string(Desc::name) + " {");
+    template <class Mod, Enum E, class Desc>
+    void emitEnum(const Desc& desc, const int baseIndent = 1) {
+        const int memberIndent = baseIndent + 1;
+        emitDescJsDoc(desc, baseIndent);
+        line(baseIndent, exportPrefix() + "enum " + std::string(Desc::name) + " {");
         for (const auto& entry : Detail::jsEnumEntries<Mod, E>) {
             const auto raw =
                 static_cast<long long>(static_cast<std::underlying_type_t<E>>(entry.mValue));
-            line(2, std::string(entry.mName) + " = " + std::format("{}", raw) + ",");
+            line(memberIndent, std::string(entry.mName) + " = " + std::format("{}", raw) + ",");
         }
-        line(1, "}");
+        line(baseIndent, "}");
     }
 
     const TsGenOptions& mOptions;

@@ -66,13 +66,19 @@ std::string executablePath() {
 #endif
 }
 
-auto statesMutex() -> std::mutex& {
-    static auto& mutex = *new std::mutex;
-    return mutex;
+struct EngineStateRegistry {
+    std::mutex mMutex;
+    std::map<const v8::Isolate*, std::unique_ptr<IsolateState>> mMap;
+};
+
+auto engineStateRegistry() -> EngineStateRegistry& {
+    static EngineStateRegistry state;
+    return state;
 }
+
+auto statesMutex() -> std::mutex& { return engineStateRegistry().mMutex; }
 auto states() -> std::map<const v8::Isolate*, std::unique_ptr<IsolateState>>& {
-    static auto& registry = *new std::map<const v8::Isolate*, std::unique_ptr<IsolateState>>;
-    return registry;
+    return engineStateRegistry().mMap;
 }
 
 } // namespace

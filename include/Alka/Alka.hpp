@@ -2,6 +2,7 @@
 
 #include <Alka/Config.hpp>
 
+#include <Alka/Core/Aggregate.hpp>
 #include <Alka/Core/Error.hpp>
 #include <Alka/Core/FixedString.hpp>
 #include <Alka/Core/NameOf.hpp>

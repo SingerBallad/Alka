@@ -21,9 +21,26 @@ template <class X> inline constexpr bool isOptional<std::optional<X>> = true;
 
 template <class C, class M> auto recordFieldProbe(M C::*) -> M;
 
-template <class Desc>
-using RecordFieldTypeOf =
-    std::remove_cvref_t<decltype(recordFieldProbe(std::get<0>(Desc::accessors)))>;
+template <class T, class Desc> consteval auto recordFieldTypeProbe() {
+    if constexpr (requires { Desc::isAggregateField; }) {
+        return std::type_identity<std::remove_cvref_t<AggregateFieldType<T, Desc::fieldIndex>>>{};
+    } else {
+        return std::type_identity<
+            std::remove_cvref_t<decltype(recordFieldProbe(std::get<0>(Desc::accessors)))>>{};
+    }
+}
+
+template <class T, class Desc>
+using RecordFieldTypeOf = typename decltype(recordFieldTypeProbe<T, Desc>())::type;
+
+template <class Desc, class Obj> decltype(auto) accessRecordField(Obj& obj) noexcept {
+    if constexpr (requires { Desc::isAggregateField; }) {
+        return std::get<Desc::fieldIndex>(tieAggregate(obj));
+    } else {
+        constexpr auto field = std::get<0>(Desc::accessors);
+        return (obj.*field);
+    }
+}
 
 template <BoundRecord T> [[nodiscard]] consteval bool validRecordMembers() {
     return []<std::size_t... Is>(std::index_sequence<Is...>) {
@@ -53,8 +70,7 @@ template <BoundRecord T> struct Converter<T> {
             if (error) {
                 return;
             }
-            using F = Detail::RecordFieldTypeOf<D>;
-            constexpr auto field = std::get<0>(D::accessors);
+            using F = Detail::RecordFieldTypeOf<T, D>;
             v8::Local<v8::Value> raw;
             if (!object->Get(cx.mContext, Detail::nameKey<D>(cx.mIsolate)).ToLocal(&raw)) {
                 error = ConvertError::forKey(
@@ -69,7 +85,7 @@ template <BoundRecord T> struct Converter<T> {
                 error = ConvertError::forKey(std::move(converted).error(), D::name);
                 return;
             }
-            out.*field = std::move(*converted);
+            Detail::accessRecordField<D>(out) = std::move(*converted);
         });
         if (error) {
             return std::unexpected(std::move(*error));
@@ -80,14 +96,14 @@ template <BoundRecord T> struct Converter<T> {
     static auto toJs(ConvertCtx& cx, const T& value) -> v8::Local<v8::Value> {
         const auto object = v8::Object::New(cx.mIsolate);
         forEachMember<T>([&]<class D>(const D&) {
-            constexpr auto field = std::get<0>(D::accessors);
-            if constexpr (Detail::isOptional<Detail::RecordFieldTypeOf<D>>) {
-                if (!(value.*field).has_value()) {
+            const auto& fieldVal = Detail::accessRecordField<D>(value);
+            if constexpr (Detail::isOptional<Detail::RecordFieldTypeOf<T, D>>) {
+                if (!fieldVal.has_value()) {
                     return; // absent, not `undefined`-valued
                 }
             }
             std::ignore = object->CreateDataProperty(cx.mContext, Detail::nameKey<D>(cx.mIsolate),
-                                                     Alka::toJs(cx, value.*field));
+                                                     Alka::toJs(cx, fieldVal));
         });
         return object;
     }
