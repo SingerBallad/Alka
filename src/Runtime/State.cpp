@@ -60,6 +60,7 @@ struct IsolateCache {
 thread_local IsolateCache tIsolateCache;
 
 thread_local int tInWeakCallback = 0;
+thread_local std::vector<std::shared_ptr<void>> tPendingReleases;
 
 struct WeakCallbackScope {
     WeakCallbackScope() { ++tInWeakCallback; }
@@ -546,8 +547,10 @@ void releasePendingObjects() {
     while (!tPendingReleases.empty()) {
         auto batch = std::move(tPendingReleases);
         tPendingReleases.clear();
+        tHasPendingReleases = false;
         batch.clear();
     }
+    tHasPendingReleases = false;
 }
 
 void releaseWhenUnused(std::shared_ptr<void> owner) {
@@ -559,6 +562,7 @@ void releaseWhenUnused(std::shared_ptr<void> owner) {
         return;
     }
     tPendingReleases.push_back(std::move(owner));
+    tHasPendingReleases = true;
 }
 
 namespace {

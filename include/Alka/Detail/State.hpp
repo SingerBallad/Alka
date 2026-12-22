@@ -213,7 +213,7 @@ struct BaseCallMarker {
     std::string_view mName;
 };
 
-inline thread_local BaseCallMarker tBaseCall;
+inline constinit thread_local BaseCallMarker tBaseCall{};
 
 class BaseCallScope {
 public:
@@ -472,8 +472,8 @@ struct PerIsolateData {
 [[nodiscard]] auto perContextData(v8::Local<v8::Context> context) -> PerContextData&;
 [[nodiscard]] auto isolateLink(v8::Isolate* isolate) -> const std::shared_ptr<IsolateLink>&;
 
-inline thread_local int tNativeDepth = 0;
-inline thread_local std::vector<std::shared_ptr<void>> tPendingReleases;
+inline constinit thread_local int tNativeDepth = 0;
+inline constinit thread_local bool tHasPendingReleases = false;
 
 void releasePendingObjects();
 
@@ -482,7 +482,7 @@ struct NativeCallScope {
     NativeCallScope(const NativeCallScope&) = delete;
     NativeCallScope& operator=(const NativeCallScope&) = delete;
     ~NativeCallScope() {
-        if (--tNativeDepth == 0 && !tPendingReleases.empty()) {
+        if (--tNativeDepth == 0 && tHasPendingReleases) {
             releasePendingObjects();
         }
     }
